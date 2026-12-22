@@ -69,7 +69,7 @@ function AiSettingsView() {
   }, [data, waitingForChatGPT]);
 
   const saveMut = useMutation({
-    mutationFn: (clearApiKey = false) =>
+    mutationFn: (clearApiKey: boolean) =>
       webApi.updateAiSettings({
         account_id: activeAccount!.id,
         llm_provider: provider,
@@ -99,7 +99,7 @@ function AiSettingsView() {
   });
 
   const connectMut = useMutation({
-    mutationFn: (requestPlanUsage = true) =>
+    mutationFn: (requestPlanUsage: boolean) =>
       webApi.connectChatGPT({
         account_id: activeAccount!.id,
         reconnect: Boolean(data?.chatgpt?.client_registered),
