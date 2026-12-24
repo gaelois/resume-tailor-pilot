@@ -9,6 +9,7 @@ import type {
   PromptTemplateItem,
   User,
 } from "@resumepilot/shared-types";
+import type { AiSettingsPayload } from "./ai-models";
 
 const DEFAULT_API_BASE = "http://localhost:8000/api/v1";
 const DEFAULT_WEB_BASE = "http://localhost:3000";
@@ -142,6 +143,24 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, retryRefresh 
   return resp.json() as Promise<T>;
 }
 
+async function authorizedFetch(path: string, init: RequestInit = {}, retryRefresh = true): Promise<Response> {
+  const prefs = await getExtensionPrefs();
+  const auth = await getSessionAuth();
+  const headers = new Headers(init.headers);
+  if (auth?.accessToken) {
+    headers.set("Authorization", `Bearer ${auth.accessToken}`);
+  }
+
+  const resp = await fetch(`${prefs.apiBaseUrl}${path}`, { ...init, headers });
+  if (resp.status === 401 && retryRefresh && auth?.refreshToken) {
+    const refreshed = await refreshSessionAuth();
+    if (refreshed) {
+      return authorizedFetch(path, init, false);
+    }
+  }
+  return resp;
+}
+
 export const extensionApi = {
   async login(email: string, password: string): Promise<AuthTokenResponse> {
     const data = await apiRequest<AuthTokenResponse>(
@@ -180,12 +199,7 @@ export const extensionApi = {
     return apiRequest<Profile[]>(`/accounts/${accountId}/profiles`);
   },
 
-  getAiSettings(accountId: string): Promise<{
-    selected_provider: string;
-    selected_model: string;
-    chatgpt?: { models?: Array<{ slug?: string; display_name?: string }> };
-    available_providers?: Array<{ id: string; name?: string; models?: string[] }>;
-  }> {
+  getAiSettings(accountId: string): Promise<AiSettingsPayload> {
     return apiRequest(`/settings/ai?account_id=${encodeURIComponent(accountId)}`);
   },
 
@@ -193,6 +207,7 @@ export const extensionApi = {
     account_id: string;
     llm_provider: string;
     llm_model: string;
+    api_key?: string;
   }): Promise<{ status: string; ai: { llm_provider: string; llm_model: string } }> {
     return apiRequest("/settings/ai", {
       method: "PATCH",
@@ -253,17 +268,22 @@ export const extensionApi = {
   },
 
   async getPreviewHtml(tailoredResumeId: string, versionId?: string): Promise<string> {
-    const prefs = await getExtensionPrefs();
-    const auth = await getSessionAuth();
     const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
-    const resp = await fetch(
-      `${prefs.apiBaseUrl}/tailored-resumes/${tailoredResumeId}/preview-html${qs}`,
-      {
-        headers: auth?.accessToken ? { Authorization: `Bearer ${auth.accessToken}` } : {},
-      }
-    );
+    const resp = await authorizedFetch(`/tailored-resumes/${tailoredResumeId}/preview-html${qs}`);
     if (!resp.ok) throw new Error("Failed to load HTML preview.");
     return resp.text();
+  },
+
+  async getTailoredResumePdf(
+    tailoredResumeId: string,
+    versionId?: string
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
+    const resp = await authorizedFetch(`/tailored-resumes/${tailoredResumeId}/download${qs}`);
+    if (!resp.ok) throw new Error("Failed to load the PDF preview.");
+    const filename = resp.headers.get("X-Resume-Filename") || "tailored_resume.pdf";
+    const blob = new Blob([await resp.arrayBuffer()], { type: "application/pdf" });
+    return { blob, filename };
   },
 
   listApplications(accountId: string, profileId?: string): Promise<{ items: ApplicationSummary[]; total: number }> {

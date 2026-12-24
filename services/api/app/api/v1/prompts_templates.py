@@ -404,17 +404,17 @@ def get_ai_settings(
         "available_providers": [
             {
                 "id": "chatgpt",
-                "name": "ChatGPT Plan",
+                "name": "ChatGPT",
                 "configured": bool(chatgpt.get("connected") and chatgpt.get("plan_usage_enabled")),
                 "models": chatgpt_models or ["gpt-4o"],
                 "auth": "chatgpt",
             },
             api_provider("openai", "OpenAI", ["gpt-4o", "gpt-4o-mini", "o3-mini"]),
-            api_provider("gemini", "Google Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
-            api_provider("grok", "xAI Grok", ["grok-3", "grok-3-mini", "grok-4"]),
+            api_provider("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
+            api_provider("grok", "Grok", ["grok-3", "grok-3-mini", "grok-4"]),
             api_provider(
                 "anthropic",
-                "Anthropic Claude",
+                "Claude",
                 ["claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
             ),
         ],

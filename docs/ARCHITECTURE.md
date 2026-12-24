@@ -79,9 +79,8 @@ accounts/{account_id}/profiles/{profile_id}/applications/{application_id}/resume
 
 Precedence order (highest to lowest):
 1. Per-generation custom instructions (appended within bounded user-preference tags)
-2. Profile default prompt template
-3. Account default prompt template
-4. Global system default prompt template
+2. Selected custom prompt template
+3. Built-in global system default prompt template
 
 Security guardrails:
 - System factual integrity rules are immutable and always placed in the system message.

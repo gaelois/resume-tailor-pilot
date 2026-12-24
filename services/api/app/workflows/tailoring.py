@@ -122,31 +122,13 @@ def resolve_prompt_version(
     profile: Profile,
     explicit_prompt_id: uuid.UUID | None,
 ) -> tuple[PromptVersion | None, str]:
-    """Precedence: explicit prompt -> profile default -> account default -> global default."""
-    candidate_ids: list[uuid.UUID] = []
+    """Use the selected custom prompt when present; otherwise the built-in global prompt."""
     if explicit_prompt_id:
-        candidate_ids.append(explicit_prompt_id)
-    if profile.default_prompt_id:
-        candidate_ids.append(profile.default_prompt_id)
-
-    for pid in candidate_ids:
-        tpl = db.get(PromptTemplate, pid)
+        tpl = db.get(PromptTemplate, explicit_prompt_id)
         if tpl and (tpl.scope == "global" or tpl.account_id == account_id) and tpl.active_version_id:
             ver = db.get(PromptVersion, tpl.active_version_id)
             if ver:
                 return ver, ver.prompt_text
-
-    acc_default = db.execute(
-        select(PromptTemplate).where(
-            PromptTemplate.account_id == account_id,
-            PromptTemplate.scope == "account",
-            PromptTemplate.is_default.is_(True),
-        )
-    ).scalar_one_or_none()
-    if acc_default and acc_default.active_version_id:
-        ver = db.get(PromptVersion, acc_default.active_version_id)
-        if ver:
-            return ver, ver.prompt_text
 
     global_default = db.execute(
         select(PromptTemplate).where(

@@ -18,6 +18,7 @@ function TailoredResumesView() {
   const [showGenerator, setShowGenerator] = useState(false);
   const [genForm, setGenForm] = useState({
     profile_id: "",
+    prompt_template_id: "",
     company_name: "",
     original_title: "",
     original_url: "",
@@ -30,6 +31,12 @@ function TailoredResumesView() {
   const { data: profiles = [] } = useQuery({
     queryKey: ["profiles", activeAccount?.id],
     queryFn: () => webApi.listProfiles(activeAccount!.id),
+    enabled: !!activeAccount?.id,
+  });
+
+  const { data: prompts = [] } = useQuery({
+    queryKey: ["prompts", activeAccount?.id],
+    queryFn: () => webApi.listPrompts(activeAccount!.id),
     enabled: !!activeAccount?.id,
   });
 
@@ -87,6 +94,7 @@ function TailoredResumesView() {
         account_id: activeAccount!.id,
         profile_id: profileId,
         job_posting_id: job.id,
+        prompt_template_id: genForm.prompt_template_id || null,
       });
     },
     onSuccess: async (task) => {
@@ -148,6 +156,20 @@ function TailoredResumesView() {
                 {p.label} ({p.full_name})
               </option>
             ))}
+          </select>
+          <select
+            value={genForm.prompt_template_id}
+            onChange={(e) => setGenForm({ ...genForm, prompt_template_id: e.target.value })}
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+          >
+            <option value="">Built-in prompt</option>
+            {prompts
+              .filter((p) => p.scope !== "global")
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
           </select>
           <input
             placeholder="Job Posting URL (optional)"

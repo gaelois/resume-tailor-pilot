@@ -1,3 +1,9 @@
+import uuid
+
+from app.core.database import SessionLocal
+from app.models import Profile
+from app.services.seed import DEFAULT_TAILORING_PROMPT
+from app.workflows.tailoring import resolve_prompt_version
 from tests.conftest import SYNTHETIC_RESUME_BACKEND, build_synthetic_pdf
 
 
@@ -94,6 +100,26 @@ def test_prompts_templates_versions_and_profile_features(client):
     )
     assert custom_p.status_code == 201
     p_id = custom_p.json()["id"]
+
+    db = SessionLocal()
+    try:
+        profile = db.get(Profile, uuid.UUID(profile_id))
+        _ver, default_text = resolve_prompt_version(
+            db,
+            account_id=uuid.UUID(account_id),
+            profile=profile,
+            explicit_prompt_id=None,
+        )
+        assert default_text == DEFAULT_TAILORING_PROMPT
+        _custom_ver, custom_text = resolve_prompt_version(
+            db,
+            account_id=uuid.UUID(account_id),
+            profile=profile,
+            explicit_prompt_id=uuid.UUID(p_id),
+        )
+        assert "system design ownership" in custom_text
+    finally:
+        db.close()
 
     p_v2 = client.post(
         f"/api/v1/prompts/{p_id}/versions",

@@ -27,7 +27,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "https://resume-tailor-pilot.vercel.app"
+    )
 
     # Database
     database_url: str = "sqlite:///./.local-data/resumepilot.db"

@@ -20,6 +20,7 @@ import {
   FileText,
   History,
   Loader2,
+  KeyRound,
   LogOut,
   RefreshCw,
   Search,
@@ -37,8 +38,13 @@ import { sendExtensionMessage } from "../../src/lib/extension-context";
 import { ensurePageAccess, getActiveBrowserTab, sendPageMessage } from "../../src/lib/page-access";
 import { applySelectedJobText } from "../../src/lib/job-selection";
 import {
+  defaultModelForProvider,
   modelChoicesForProvider,
-  providerDisplayName,
+  orderedProviders,
+  providerIsReady,
+  providerShortName,
+  providerStatusLabel,
+  type AiSettingsPayload,
   type ModelChoice,
 } from "../../src/lib/ai-models";
 
@@ -107,21 +113,24 @@ export default function App() {
   const [tab, setTab] = useState<TabMode>("tailor");
   const [historyQuery, setHistoryQuery] = useState("");
   const [jdOpen, setJdOpen] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [extractedJob, setExtractedJob] = useState<ExtractedJobPayload | null>(null);
   const jdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const jdSelectionRef = useRef("");
   const [savedJob, setSavedJob] = useState<JobPosting | null>(null);
   const [activeTask, setActiveTask] = useState<GenerationTask | null>(null);
   const [tailoredDetail, setTailoredDetail] = useState<Record<string, any> | null>(null);
-  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const generateLockRef = useRef(false);
   const [uploadStatus, setUploadStatus] = useState<UploadExecutionResult | null>(null);
   const [applications, setApplications] = useState<ApplicationSummary[]>([]);
-  const [aiSummary, setAiSummary] = useState<string>("");
+  const [aiSettings, setAiSettings] = useState<AiSettingsPayload | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [modelChoices, setModelChoices] = useState<ModelChoice[]>([]);
   const [savingModel, setSavingModel] = useState(false);
+  const [providerKeyDraft, setProviderKeyDraft] = useState("");
+  const [savingProviderKey, setSavingProviderKey] = useState(false);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -149,17 +158,16 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [error]);
 
-  function applyAiSettings(aiSettings: {
-    selected_provider: string;
-    selected_model: string;
-    chatgpt?: { models?: Array<{ slug?: string; display_name?: string }> };
-    available_providers?: Array<{ id: string; name?: string; models?: string[] }>;
-  }) {
-    setSelectedProvider(aiSettings.selected_provider);
-    setSelectedModel(aiSettings.selected_model);
-    setModelChoices(modelChoicesForProvider(aiSettings));
-    setAiSummary(`${providerDisplayName(aiSettings)} / ${aiSettings.selected_model}`);
+  function applyAiSettings(nextSettings: AiSettingsPayload) {
+    setAiSettings(nextSettings);
+    setSelectedProvider(nextSettings.selected_provider);
+    setSelectedModel(nextSettings.selected_model);
+    setModelChoices(modelChoicesForProvider(nextSettings));
+    setProviderKeyDraft("");
   }
+
+  const selectedProviderInfo = aiSettings?.available_providers?.find((item) => item.id === selectedProvider);
+  const selectedProviderReady = providerIsReady(selectedProviderInfo);
 
   const loadWorkspaceData = useCallback(async () => {
     const prefs = await getExtensionPrefs();
@@ -310,6 +318,52 @@ export default function App() {
     await saveExtensionPrefs({ lastProfileId: defaultProf });
   }
 
+  async function persistAiSelection(providerId: string, modelId: string, apiKey?: string) {
+    if (!selectedAccountId) return;
+    await extensionApi.updateAiSettings({
+      account_id: selectedAccountId,
+      llm_provider: providerId,
+      llm_model: modelId,
+      api_key: apiKey,
+    });
+    const nextSettings = await extensionApi.getAiSettings(selectedAccountId);
+    applyAiSettings(nextSettings);
+  }
+
+  async function handleProviderChange(nextProvider: string) {
+    if (!aiSettings || nextProvider === selectedProvider) return;
+    const previousProvider = selectedProvider;
+    const previousModel = selectedModel;
+    const nextModel = defaultModelForProvider(aiSettings, nextProvider);
+    const nextProviderInfo = aiSettings.available_providers?.find((item) => item.id === nextProvider);
+    setSelectedProvider(nextProvider);
+    setSelectedModel(nextModel);
+    setModelChoices(
+      modelChoicesForProvider({
+        ...aiSettings,
+        selected_provider: nextProvider,
+        selected_model: nextModel,
+      })
+    );
+    setProviderKeyDraft("");
+    setError(null);
+    if (!providerIsReady(nextProviderInfo)) {
+      return;
+    }
+    setSavingModel(true);
+    try {
+      await persistAiSelection(nextProvider, nextModel);
+      setNotice(`Using ${providerShortName(nextProviderInfo || { id: nextProvider })} for tailoring.`);
+    } catch (err) {
+      setSelectedProvider(previousProvider);
+      setSelectedModel(previousModel);
+      setModelChoices(modelChoicesForProvider(aiSettings));
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingModel(false);
+    }
+  }
+
   async function handleModelChange(nextModel: string) {
     if (!selectedAccountId || !selectedProvider || nextModel === selectedModel) {
       setSelectedModel(nextModel);
@@ -317,22 +371,33 @@ export default function App() {
     }
     const previousModel = selectedModel;
     setSelectedModel(nextModel);
+    if (!selectedProviderReady) {
+      return;
+    }
     setSavingModel(true);
     setError(null);
     try {
-      await extensionApi.updateAiSettings({
-        account_id: selectedAccountId,
-        llm_provider: selectedProvider,
-        llm_model: nextModel,
-      });
-      const aiSettings = await extensionApi.getAiSettings(selectedAccountId);
-      applyAiSettings(aiSettings);
+      await persistAiSelection(selectedProvider, nextModel);
       setNotice(`Using ${nextModel} for tailoring.`);
     } catch (err) {
       setSelectedModel(previousModel);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingModel(false);
+    }
+  }
+
+  async function handleSaveProviderKey() {
+    if (!selectedAccountId || !selectedProvider || !providerKeyDraft.trim()) return;
+    setSavingProviderKey(true);
+    setError(null);
+    try {
+      await persistAiSelection(selectedProvider, selectedModel, providerKeyDraft.trim());
+      setNotice(`${providerShortName(selectedProviderInfo || { id: selectedProvider })} is ready.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingProviderKey(false);
     }
   }
 
@@ -435,6 +500,7 @@ export default function App() {
   }
 
   async function handleGenerateResume() {
+    if (generateLockRef.current || generating) return;
     if (!selectedAccountId || !selectedProfileId) {
       setError("Select a profile before generating.");
       return;
@@ -443,6 +509,8 @@ export default function App() {
       setError("Extract or paste a job description first.");
       return;
     }
+    generateLockRef.current = true;
+    setGenerating(true);
     setError(null);
     setNotice(null);
     setUploadStatus(null);
@@ -468,6 +536,8 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      generateLockRef.current = false;
+      setGenerating(false);
       setBusy(null);
     }
   }
@@ -578,18 +648,20 @@ export default function App() {
   }
 
   async function handlePreviewResume() {
-    if (!tailoredDetail?.id) return;
-    setBusy("Loading preview...");
+    if (!tailoredDetail?.id || previewLoading) return;
+    setPreviewLoading(true);
+    setError(null);
     try {
-      const html = await extensionApi.getPreviewHtml(
-        tailoredDetail.id,
-        tailoredDetail.selected_version?.id
-      );
-      setPreviewHtml(html);
+      const params = new URLSearchParams({ resumeId: String(tailoredDetail.id) });
+      const versionId = tailoredDetail.selected_version?.id;
+      if (versionId) params.set("versionId", String(versionId));
+      await chrome.tabs.create({
+        url: chrome.runtime.getURL(`/preview.html?${params.toString()}`),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(null);
+      setPreviewLoading(false);
     }
   }
 
@@ -945,32 +1017,107 @@ export default function App() {
               )}
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Resume
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen((open) => !open)}
-                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+            <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Tailoring
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Choose the AI provider, model, and prompt used to generate this resume.
+                  </p>
+                </div>
+                <a
+                  href={`${webBaseUrl}/settings/ai`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 text-[11px] font-semibold text-indigo-600 hover:underline"
                 >
-                  {settingsOpen ? "Hide settings" : "Model & prompt"}
-                </button>
+                  Manage
+                </a>
               </div>
-              {aiSummary && (
-                <p className="text-[11px] text-slate-500">{aiSummary}</p>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-700">AI provider</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {orderedProviders(aiSettings).map((provider) => {
+                    const selected = provider.id === selectedProvider;
+                    const ready = providerIsReady(provider);
+                    return (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        disabled={!selectedAccountId || savingModel || savingProviderKey}
+                        onClick={() => void handleProviderChange(provider.id)}
+                        className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                          selected
+                            ? "border-indigo-500 bg-indigo-50 shadow-sm"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        } disabled:opacity-60`}
+                      >
+                        <div className="text-[11px] font-semibold text-slate-800">
+                          {providerShortName(provider)}
+                        </div>
+                        <div
+                          className={`mt-0.5 text-[10px] font-medium ${
+                            ready ? "text-emerald-700" : "text-amber-700"
+                          }`}
+                        >
+                          {providerStatusLabel(provider)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedProvider === "chatgpt" && !selectedProviderReady && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                  Sign in with ChatGPT on the dashboard to use your plan.
+                  <a
+                    href={`${webBaseUrl}/settings/ai`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 block font-semibold text-indigo-700 hover:underline"
+                  >
+                    Connect ChatGPT
+                  </a>
+                </div>
               )}
-              {settingsOpen && (
-                <div className="space-y-2">
-                  <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Model
+
+              {selectedProviderInfo?.auth === "api_key" && !selectedProviderReady && (
+                <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    {providerShortName(selectedProviderInfo)} API key
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={providerKeyDraft}
+                      onChange={(e) => setProviderKeyDraft(e.target.value)}
+                      placeholder="Paste your secret key"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800"
+                    />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveProviderKey()}
+                    disabled={savingProviderKey || !providerKeyDraft.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {savingProviderKey ? <Loader2 className="w-3 h-3 animate-spin" /> : <KeyRound className="w-3 h-3" />}
+                    Save key and use {providerShortName(selectedProviderInfo)}
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Model
                   <select
                     value={selectedModel}
                     disabled={!selectedAccountId || savingModel || modelChoices.length === 0}
                     onChange={(e) => handleModelChange(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800"
                   >
                     {modelChoices.map((choice) => (
                       <option key={choice.slug} value={choice.slug}>
@@ -978,27 +1125,38 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+                </label>
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Prompt
                   <select
                     value={selectedPromptId}
                     onChange={(e) => setSelectedPromptId(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800"
                   >
-                    <option value="">Default Prompt (Profile → Account → Global)</option>
-                    {prompts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.scope}] {p.name}
-                      </option>
-                    ))}
+                    <option value="">Built-in prompt</option>
+                    {prompts
+                      .filter((p) => p.scope !== "global")
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
                   </select>
-                </div>
-              )}
+                </label>
+              </div>
               <button
+                type="button"
                 onClick={handleGenerateResume}
-                disabled={!!busy || !selectedProfile?.active_primary_resume?.active_version}
+                disabled={
+                  generating ||
+                  !!busy ||
+                  !selectedProfile?.active_primary_resume?.active_version ||
+                  !selectedProviderReady
+                }
                 className="w-full rounded-lg bg-indigo-600 text-white py-2 text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {busy || "Generate Tailored Resume"}
+                {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {generating ? busy || "Generating tailored resume..." : "Generate Tailored Resume"}
               </button>
             </div>
 
@@ -1059,22 +1217,28 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <button
+                        type="button"
                         onClick={handlePreviewResume}
-                        className="rounded-md border border-slate-300 bg-white py-1.5 text-xs font-medium hover:bg-slate-50 flex items-center justify-center gap-1"
+                        disabled={previewLoading || generating}
+                        className="rounded-md border border-slate-300 bg-white py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1"
                       >
-                        <Eye className="w-3.5 h-3.5" /> Preview
+                        {previewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+                        {previewLoading ? "Loading preview..." : "Preview"}
                       </button>
                       <button
+                        type="button"
                         onClick={handleDownloadPdf}
-                        className="rounded-md border border-slate-300 bg-white py-1.5 text-xs font-medium hover:bg-slate-50 flex items-center justify-center gap-1"
+                        disabled={!!busy || generating}
+                        className="rounded-md border border-slate-300 bg-white py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1"
                       >
                         <Download className="w-3.5 h-3.5" /> Download PDF
                       </button>
                     </div>
 
                     <button
+                      type="button"
                       onClick={handleUploadToApplication}
-                      disabled={!!busy}
+                      disabled={!!busy || generating}
                       className="w-full rounded-lg bg-emerald-600 text-white py-2 text-xs font-semibold hover:bg-emerald-700 flex items-center justify-center gap-1.5"
                     >
                       <Upload className="w-3.5 h-3.5" /> Upload to Application
@@ -1104,6 +1268,7 @@ export default function App() {
                     )}
 
                     <button
+                      type="button"
                       onClick={handleConfirmSubmission}
                       className="w-full rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 py-1.5 text-xs font-semibold hover:bg-indigo-100"
                     >
@@ -1114,25 +1279,6 @@ export default function App() {
               </div>
             )}
 
-            {previewHtml && (
-              <div className="bg-white rounded-xl border border-slate-200 p-2 space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-xs font-semibold">Resume Preview</span>
-                  <button
-                    onClick={() => setPreviewHtml(null)}
-                    className="text-xs text-slate-500 hover:text-slate-900"
-                  >
-                    Close
-                  </button>
-                </div>
-                <iframe
-                  title="Tailored Resume Preview"
-                  srcDoc={previewHtml}
-                  sandbox="allow-same-origin"
-                  className="w-full h-96 border border-slate-200 rounded"
-                />
-              </div>
-            )}
           </>
         ) : (
           <div className="space-y-2">

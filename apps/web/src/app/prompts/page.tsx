@@ -12,7 +12,6 @@ function PromptsView() {
   const { activeAccount } = useWorkspace();
   const [name, setName] = useState("");
   const [promptText, setPromptText] = useState("");
-  const [isDefault, setIsDefault] = useState(false);
 
   const { data: prompts = [], isLoading } = useQuery({
     queryKey: ["prompts", activeAccount?.id],
@@ -27,12 +26,10 @@ function PromptsView() {
         account_id: activeAccount!.id,
         name,
         prompt_text: promptText,
-        is_default: isDefault,
       }),
     onSuccess: () => {
       setName("");
       setPromptText("");
-      setIsDefault(false);
       qc.invalidateQueries({ queryKey: ["prompts", activeAccount?.id] });
     },
   });
@@ -49,8 +46,8 @@ function PromptsView() {
       <div>
         <h1 className="text-2xl font-bold">Tailoring Prompt Templates</h1>
         <p className="text-sm text-slate-500">
-          Tailoring uses the selected prompt, the job description, and the primary resume. Profile and
-          account defaults apply when no prompt is chosen.
+          Tailoring uses the built-in prompt unless you choose a custom prompt. Add your own prompts
+          here, then select them when generating a resume.
         </p>
       </div>
 
@@ -77,11 +74,7 @@ function PromptsView() {
           placeholder="Tailoring instructions (minimum 20 characters)..."
           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3 text-sm"
         />
-        <div className="flex items-center justify-between">
-          <label className="inline-flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
-            Set as default prompt for this account
-          </label>
+        <div className="flex items-center justify-end">
           <button
             type="submit"
             disabled={createMut.isPending}
@@ -107,9 +100,9 @@ function PromptsView() {
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-slate-100 dark:bg-slate-800">
                     {p.scope} • v{p.active_version_number}
                   </span>
-                  {p.is_default && (
+                  {p.scope === "global" && (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                      Default
+                      Built-in
                     </span>
                   )}
                 </div>

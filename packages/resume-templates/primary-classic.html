@@ -132,11 +132,12 @@
 
     {% if resume.additional_sections and resume.additional_sections | length > 0 %}
     {% for extra in resume.additional_sections %}
-    {% if extra.items and extra.items | length > 0 %}
+    {% set extra_items = extra['items'] if extra['items'] is defined else [] %}
+    {% if extra_items and extra_items | length > 0 %}
     <section class="resume-section">
       <h2 class="section-heading">{{ extra.title }}</h2>
       <ul class="bullet-list">
-        {% for item in extra.items %}
+        {% for item in extra_items %}
         <li>{{ item }}</li>
         {% endfor %}
       </ul>
