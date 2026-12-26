@@ -28,6 +28,7 @@ from app.schemas.job import (
     JobExtractResponse,
     JobPostingOut,
 )
+from app.services.job_extract_llm import refine_extracted_job_with_llm
 from app.services.job_extractor import (
     canonicalize_url,
     clean_job_description_text,
@@ -98,6 +99,7 @@ def _job_has_confirmed_application(db: Session, job_id) -> bool:
 def extract_job(
     payload: JobExtractRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if not payload.raw_html and not payload.raw_text:
         raise AppError("EMPTY_EXTRACTION_INPUT", "Provide raw_html or raw_text to extract a job posting.", status_code=400)
@@ -108,6 +110,32 @@ def extract_job(
         page_title=payload.page_title,
         source_platform=payload.source_platform,
     )
+    if payload.current_company and payload.current_company != "Unknown Company":
+        extracted["company_name"] = payload.current_company
+    if payload.current_title and payload.current_title.lower() not in {"job posting", "candidate portal"}:
+        extracted["original_title"] = payload.current_title
+        extracted["normalized_title"] = normalize_job_title(payload.current_title)
+    if payload.raw_text and payload.current_company:
+        extracted["cleaned_description"] = payload.raw_text
+        extracted["raw_description"] = payload.raw_text
+    if payload.current_company or payload.current_title:
+        extracted["content_hash"] = compute_jd_content_hash(
+            extracted["company_name"],
+            extracted["normalized_title"],
+            extracted["cleaned_description"],
+        )
+    if payload.use_ai_fallback:
+        extracted = refine_extracted_job_with_llm(
+            extracted,
+            db=db,
+            user=current_user,
+            account_id=payload.account_id,
+            raw_html=payload.raw_html,
+            raw_text=payload.raw_text,
+            page_title=payload.page_title,
+            url=payload.url,
+            extra_candidates=payload.company_candidates,
+        )
     return JobExtractResponse(**extracted)
 
 

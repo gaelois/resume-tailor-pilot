@@ -12,6 +12,10 @@ class JobExtractRequest(BaseModel):
     page_title: str | None = None
     source_platform: str | None = None
     use_ai_fallback: bool = True
+    account_id: uuid.UUID | None = None
+    company_candidates: list[dict[str, Any]] | None = None
+    current_company: str | None = None
+    current_title: str | None = None
 
 
 class JobExtractResponse(BaseModel):

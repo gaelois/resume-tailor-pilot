@@ -503,4 +503,40 @@ describe("Job Description Extraction Engine & Site Adapters", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("prefers the job-level brand over a parent career-site company", async () => {
+    const doc = makeDoc(`
+      <html><head>
+        <title>Data Engineer - URUS Group Careers</title>
+        <meta property="og:site_name" content="URUS Group" />
+        <meta property="og:title" content="Data Engineer" />
+        <script type="application/ld+json">
+          {
+            "@type": "JobPosting",
+            "title": "Data Engineer",
+            "hiringOrganization": { "@type": "Organization", "name": "URUS Group" },
+            "description": "<p>At VAS, we're transforming how dairy producers use data and technology to make smarter decisions and improve their operations.</p><p>Why Join VAS?</p><p>At VAS, your work will help connect data, technology, and practical insights.</p>"
+          }
+        </script>
+      </head><body>
+        <h1>Data Engineer</h1>
+        <ul>
+          <li>Role Type Remote</li>
+          <li>Associated Brand VAS</li>
+        </ul>
+        <p>At VAS, we're transforming how dairy producers use data and technology to make smarter decisions and improve their operations.</p>
+        <p>Why Join VAS?</p>
+      </body></html>
+    `);
+
+    const job = await extractJobFromPage(
+      doc,
+      "https://hdjm.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5/job/2313"
+    );
+
+    expect(job.company_name).toBe("VAS");
+    expect(job.original_title).toBe("Data Engineer");
+    expect(job.company_name).not.toBe("URUS Group");
+    expect(job.cleaned_description).toContain("At VAS");
+  });
 });

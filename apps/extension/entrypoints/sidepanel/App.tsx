@@ -471,11 +471,41 @@ export default function App() {
             raw_text: selectedText,
             page_title: selectedText.split("\n")[0] || "",
             source_platform: response.job.source_platform,
+            account_id: selectedAccountId || null,
+            use_ai_fallback: true,
           });
         }
         nextJob = applySelectedJobText(extractedJob || response.job, selectedText, extractedFromSelection);
         jdSelectionRef.current = "";
         setNotice("Updated the job details from the selected text.");
+      }
+
+      if (selectedAccountId && (nextJob.cleaned_description || "").trim().length >= 20) {
+        try {
+          setBusy("Checking job details...");
+          const resolved = await extensionApi.extractJob({
+            url: activeTab.url,
+            raw_text: nextJob.cleaned_description,
+            page_title: nextJob.original_title,
+            source_platform: nextJob.source_platform,
+            account_id: selectedAccountId,
+            use_ai_fallback: true,
+            current_company: nextJob.company_name,
+            current_title: nextJob.original_title,
+          });
+          if (resolved.company_name && resolved.company_name !== "Unknown Company") {
+            nextJob = {
+              ...nextJob,
+              company_name: resolved.company_name,
+              original_title: resolved.original_title || nextJob.original_title,
+              normalized_title: resolved.normalized_title || nextJob.normalized_title,
+              extraction_method: resolved.extraction_method || nextJob.extraction_method,
+              extraction_confidence: resolved.extraction_confidence || nextJob.extraction_confidence,
+            };
+          }
+        } catch {
+          // Keep the page extraction when the unclear-JD fallback cannot run.
+        }
       }
 
       setExtractedJob(nextJob);

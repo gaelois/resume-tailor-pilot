@@ -202,3 +202,33 @@ def test_selected_exact_jd_text_drops_cookie_and_nav_chrome():
     assert "Embed with FP&A leadership" in extracted["cleaned_description"]
     assert "Skip to content" not in extracted["cleaned_description"]
     assert "Cookie consent manager" not in extracted["cleaned_description"]
+
+
+def test_job_level_brand_overrides_parent_career_site_company():
+    extracted = extract_job_from_html_or_text(
+        url="https://hdjm.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5/job/2313",
+        raw_html="""
+        <html><head>
+          <title>Data Engineer - URUS Group Careers</title>
+          <meta property="og:site_name" content="URUS Group" />
+          <script type="application/ld+json">
+            {
+              "@type": "JobPosting",
+              "title": "Data Engineer",
+              "hiringOrganization": {"name": "URUS Group"},
+              "description": "<p>At VAS, we're transforming how dairy producers use data and technology to make smarter decisions and improve their operations.</p><p>Why Join VAS?</p><p>At VAS, your work will help connect data, technology, and practical insights.</p>"
+            }
+          </script>
+        </head><body>
+          <h1>Data Engineer</h1>
+          <ul>
+            <li>Role Type Remote</li>
+            <li>Associated Brand VAS</li>
+          </ul>
+        </body></html>
+        """,
+        page_title="Data Engineer - URUS Group Careers",
+    )
+    assert extracted["company_name"] == "VAS"
+    assert extracted["original_title"] == "Data Engineer"
+    assert extracted["company_name"] != "URUS Group"

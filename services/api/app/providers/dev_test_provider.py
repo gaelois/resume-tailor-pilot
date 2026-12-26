@@ -64,6 +64,8 @@ class DevelopmentTestLLMProvider(LLMProvider):
             data = self._generate_tailored_resume(ctx)
         elif stage_name == "resume_repair":
             data = self._repair_resume(ctx)
+        elif stage_name == "job_extraction":
+            data = self._extract_job(ctx)
         else:
             data = {"status": "ok", "stage": stage_name}
 
@@ -324,3 +326,21 @@ class DevelopmentTestLLMProvider(LLMProvider):
             })
         candidate["experience"] = repaired_exps
         return {"tailored_resume": candidate}
+
+    def _extract_job(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        candidates = ctx.get("company_candidates") or []
+        job_level = [
+            item.get("value")
+            for item in candidates
+            if isinstance(item, dict) and item.get("level") == "job" and item.get("value")
+        ]
+        company = job_level[0] if job_level else (ctx.get("company_name") or "Unknown Company")
+        if not company or company == "Unknown Company":
+            description = str(ctx.get("job_description") or "")
+            about = next((line.strip()[6:].strip() for line in description.splitlines() if line.strip().lower().startswith("about ")), "")
+            company = about or company
+        title = ctx.get("original_title") or "Job Posting"
+        if title.lower() in {"", "job posting"}:
+            first = next((line.strip() for line in str(ctx.get("job_description") or "").splitlines() if line.strip()), "")
+            title = first[:120] or title
+        return {"company_name": company, "original_title": title}

@@ -227,6 +227,10 @@ export const extensionApi = {
     raw_html?: string | null;
     page_title?: string | null;
     source_platform?: string | null;
+    account_id?: string | null;
+    use_ai_fallback?: boolean;
+    current_company?: string | null;
+    current_title?: string | null;
   }): Promise<ExtractedJobPayload> {
     return apiRequest<ExtractedJobPayload>("/jobs/extract", {
       method: "POST",

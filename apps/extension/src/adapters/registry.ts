@@ -1,4 +1,10 @@
 import type { ExtractedJobPayload } from "@resumepilot/shared-types";
+import {
+  collectDescriptionCompanyCandidates,
+  collectLabeledCompanyCandidates,
+  collectSiteCompanyCandidates,
+  resolveCollectedCompany,
+} from "./company";
 import { ALL_JOB_ADAPTERS, GenericCareerAdapter } from "./sites";
 import type { JobExtractionAdapter } from "./types";
 import {
@@ -7,6 +13,7 @@ import {
   companyFromDescription,
   companyFromHostname,
   companyFromPageBrand,
+  extractCleanedElementText,
   extractEmbeddedPageData,
   extractJsonLdJobPosting,
   fetchAdpEmployerName,
@@ -105,7 +112,7 @@ export async function extractJobFromPage(
   const headerFromDescription = parseJobHeaderFromDescription(cleanedDescription);
   const descriptionCompany = companyFromDescription(cleanedDescription);
   const jsonLdCompany = (jsonLd?.company_name || "").trim();
-  const resolvedCompany = preferDescriptionCompany(
+  const heuristicCompany = preferDescriptionCompany(
     firstReliableCompany(
       [companyName, brandedCompany, headerFromDescription.company, descriptionCompany],
       url
@@ -113,6 +120,27 @@ export async function extractJobFromPage(
     jsonLdCompany && !isUnreliableCompanyName(jsonLdCompany, url) ? "" : descriptionCompany,
     cleanedDescription
   );
+  const pageText = extractCleanedElementText(doc.body);
+  const companyCandidates = [
+    ...collectLabeledCompanyCandidates(doc, url),
+    ...collectDescriptionCompanyCandidates(cleanedDescription, url),
+    ...collectDescriptionCompanyCandidates(pageText, url),
+    ...collectSiteCompanyCandidates(
+      [
+        { value: jsonLdCompany, source: "json_ld" },
+        { value: brandedCompany, source: "adp_brand" },
+        { value: siteData.company_name, source: "site_adapter" },
+        { value: companyFromPageBrand(doc), source: "page_brand" },
+        { value: firstText(doc, ["#LayoutLogoName", '[itemprop="hiringOrganization"]', ".company-name"]), source: "logo" },
+        { value: String(pageData?.moduleName || ""), source: "page_data" },
+        { value: readMetaContent(doc, ['meta[property="og:site_name"]']), source: "og_site_name" },
+        { value: parsedPageTitle.company, source: "page_title" },
+        { value: companyFromHostname(url), source: "hostname" },
+      ],
+      url
+    ),
+  ];
+  const resolvedCompany = resolveCollectedCompany(heuristicCompany, companyCandidates, `${cleanedDescription}\n${pageText}`, url);
   const resolvedTitle = stripCompanyFromTitle(
     isSectionHeading(originalTitle) ||
       originalTitle.toLowerCase() === "candidate portal" ||

@@ -140,3 +140,44 @@ def get_llm_provider(
         return DevelopmentTestLLMProvider(model=model_override or "dev-deterministic-v1")
 
     raise AppError("UNSUPPORTED_LLM_PROVIDER", f"Unsupported LLM provider: {provider_name}", status_code=400)
+
+
+ACCOUNT_LLM_FALLBACKS = ("chatgpt", "openai", "anthropic", "gemini", "grok")
+
+
+def get_account_llm_provider(
+    account_id: uuid.UUID,
+    preferred_provider: str | None = None,
+    preferred_model: str | None = None,
+    allow_dev_fallback: bool = False,
+) -> LLMProvider:
+    """Use the account's selected ChatGPT connection or saved API key, then any other configured key."""
+    settings = get_settings()
+    preferred = (preferred_provider or settings.llm_provider or "openai").lower()
+    attempts: list[str] = []
+    for name in (preferred, *ACCOUNT_LLM_FALLBACKS):
+        if name and name not in attempts and name != "dev_test":
+            attempts.append(name)
+
+    last_error: AppError | None = None
+    for name in attempts:
+        try:
+            return get_llm_provider(
+                provider_override=name,
+                model_override=preferred_model if name == preferred else None,
+                allow_dev_fallback=False,
+                account_id=account_id,
+            )
+        except AppError as exc:
+            last_error = exc
+            continue
+
+    if allow_dev_fallback or settings.app_env == "test" or settings.llm_provider == "dev_test":
+        return DevelopmentTestLLMProvider(model="dev-deterministic-v1")
+    if last_error:
+        raise last_error
+    raise AppError(
+        "LLM_NOT_CONFIGURED",
+        "Connect ChatGPT or add an API key in AI Providers.",
+        status_code=400,
+    )

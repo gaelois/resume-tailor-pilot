@@ -685,6 +685,7 @@ function companyFromOpeningStatement(text: string): string {
     if (!match) continue;
     const candidate = match[1].replace(/\s+\([^)]*\)\s*$/, "").replace(/[,\s]+$/, "").trim();
     if (!candidate || candidate.length > 70 || !/^[A-Z0-9]/.test(candidate)) continue;
+    if (candidate.includes("?") || (candidate.split(/\s+/).length > 6 && !LEGAL_COMPANY_SUFFIX.test(candidate))) continue;
     if (
       OPENING_COMPANY_SKIP.test(candidate) ||
       ROLE_HINT.test(candidate) ||
@@ -717,7 +718,29 @@ export function companyFromDescription(text: string): string {
       return candidate;
     }
   }
+  const openingMention = companyFromOpeningMention(text);
+  if (openingMention) return openingMention;
   return companyFromOpeningStatement(text);
+}
+
+function companyFromOpeningMention(text: string): string {
+  const lines = (text || "")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  for (const line of lines) {
+    const atMatch = line.match(/^at\s+(.{2,50}?)(?:[,.]|\s+(?:we(?:['’]re)?|our|the|you)\b)/i);
+    const joinMatch = line.match(/^(?:why\s+join|join|work\s+at)\s+(.{2,60}?)\??$/i);
+    const candidate = (atMatch?.[1] || joinMatch?.[1] || "").replace(/[:.]+$/, "").trim();
+    if (!candidate || !/^[A-Z0-9]/.test(candidate)) continue;
+    if (OPENING_COMPANY_SKIP.test(candidate) || ROLE_HINT.test(candidate) || isUnreliableCompanyName(candidate)) {
+      continue;
+    }
+    const mentions = (text.match(new RegExp(`\\b${escapeRegExp(companyBareName(candidate))}\\b`, "gi")) || []).length;
+    if (mentions >= 2) return candidate;
+  }
+  return "";
 }
 
 export function preferDescriptionCompany(current: string, stated: string, description: string): string {

@@ -324,6 +324,8 @@ def company_from_opening_statement(text: str) -> str:
         candidate = re.sub(r"\s+\([^)]*\)\s*$", "", match.group(1)).strip(" ,")
         if not candidate or len(candidate) > 70 or not re.match(r"^[A-Z0-9]", candidate):
             continue
+        if "?" in candidate or (len(candidate.split()) > 6 and not LEGAL_COMPANY_SUFFIX.search(candidate)):
+            continue
         if (
             OPENING_COMPANY_SKIP.search(candidate)
             or ROLE_HINT.search(candidate)
@@ -353,7 +355,26 @@ def company_from_description(text: str) -> str:
         mentions = len(re.findall(rf"\b{escaped}\b", text or "", flags=re.I))
         if mentions >= 2 or re.search(rf"\b{escaped}\s+is\b", text or "", flags=re.I):
             return candidate
+    opening_mention = company_from_opening_mention(text)
+    if opening_mention:
+        return opening_mention
     return company_from_opening_statement(text)
+
+
+def company_from_opening_mention(text: str) -> str:
+    lines = [re.sub(r"\s+", " ", line).strip() for line in (text or "").splitlines() if line.strip()][:12]
+    for line in lines:
+        at_match = re.match(r"^at\s+(.{2,50}?)(?:[,.]|\s+(?:we(?:['’]re)?|our|the|you)\b)", line, flags=re.I)
+        join_match = re.match(r"^(?:why\s+join|join|work\s+at)\s+(.{2,60}?)\??$", line, flags=re.I)
+        candidate = ((at_match.group(1) if at_match else "") or (join_match.group(1) if join_match else "")).strip(" :.")
+        if not candidate or not re.match(r"^[A-Z0-9]", candidate):
+            continue
+        if OPENING_COMPANY_SKIP.search(candidate) or ROLE_HINT.search(candidate) or is_unreliable_company_name(candidate):
+            continue
+        mentions = len(re.findall(rf"\b{re.escape(company_bare_name(candidate))}\b", text or "", flags=re.I))
+        if mentions >= 2:
+            return candidate
+    return ""
 
 
 def prefer_description_company(current: str, stated: str, description: str) -> str:
@@ -707,6 +728,19 @@ def extract_job_from_html_or_text(
         company = prefer_description_company(company, description_company, cleaned)
     elif (not company or is_unreliable_company_name(company)) and description_company:
         company = description_company
+    from app.services.job_company import collect_company_candidates, resolve_collected_company
+
+    json_ld_company = company if method == "json_ld" else ""
+    candidates = collect_company_candidates(
+        cleaned_description=cleaned,
+        raw_html=raw_html,
+        raw_text=raw_text,
+        page_title=page_title,
+        json_ld_company=json_ld_company,
+        current_company=company,
+        url=url,
+    )
+    company = resolve_collected_company(company, candidates, f"{cleaned}\n{raw_text or ''}\n{raw_html or ''}")
     if company and title:
         escaped_company = re.escape(company)
         title = re.sub(rf"^{escaped_company}\s*[-|–—:]\s*", "", title, flags=re.I).strip() or title

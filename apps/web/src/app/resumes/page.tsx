@@ -54,6 +54,8 @@ function TailoredResumesView() {
           url: genForm.original_url || null,
           raw_text: genForm.raw_description,
           page_title: "",
+          account_id: activeAccount?.id || null,
+          use_ai_fallback: true,
         });
         setGenForm((prev) => ({
           ...prev,
@@ -190,6 +192,8 @@ function TailoredResumesView() {
                   url: genForm.original_url || null,
                   raw_text: genForm.raw_description,
                   page_title: "",
+                  account_id: activeAccount?.id || null,
+                  use_ai_fallback: true,
                 });
                 setGenForm((prev) => ({
                   ...prev,
